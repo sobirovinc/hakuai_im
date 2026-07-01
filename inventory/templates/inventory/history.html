@@ -1,0 +1,16 @@
+{% extends "inventory/base.html" %}
+{% block title %}取引履歴 | クリニック在庫管理{% endblock %}
+{% block content %}
+<h1 class="h2 mb-3">取引履歴</h1>
+<form class="row g-2 mb-3" method="get">
+  <div class="col-md-8"><input class="form-control form-control-lg" name="q" value="{{ query }}" placeholder="医薬品名またはバーコードで検索" data-autofocus></div>
+  <div class="col-md-2"><select class="form-select form-select-lg" name="action"><option value="">すべての取引</option>{% for value,label in types %}<option value="{{ value }}" {% if action == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><button class="btn btn-primary btn-lg w-100">フィルター</button></div>
+</form>
+<div class="card shadow-sm table-responsive">
+  <table class="table table-hover mb-0">
+    <thead><tr><th>時間</th><th>医薬品</th><th>取引内容</th><th class="text-end">数量</th><th>取引前在庫</th><th>取引後在庫</th><th>担当者</th><th>備考</th></tr></thead>
+    <tbody>{% for tx in transactions %}<tr><td>{{ tx.created_at|date:"Y-m-d H:i" }}</td><td><a href="{% url 'medicine_detail' tx.medicine.pk %}">{{ tx.medicine }}</a></td><td>{{ tx.get_transaction_type_display }}</td><td class="text-end">{{ tx.quantity }}</td><td>{{ tx.stock_before }}</td><td>{{ tx.stock_after }}</td><td>{{ tx.user.username }}</td><td>{{ tx.note }}</td></tr>{% empty %}<tr><td colspan="8" class="text-center py-5 text-muted">取引履歴はありません。</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,96 @@
+{% extends "inventory/base.html" %}
+{% block title %}医薬品一覧 | クリニック在庫管理{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between gap-3 align-items-center mb-3">
+  <h1 class="h2 mb-0">医薬品一覧</h1>
+  {% if user.is_superuser or user.profile.role == 'admin' %}<a class="btn btn-success btn-lg" href="{% url 'medicine_create' %}">新規医薬品登録</a>{% endif %}
+</div>
+<form class="row g-2 mb-3" method="get">
+  <div class="col-md-8"><input class="form-control search-field" name="q" value="{{ query }}" placeholder="医薬品名やバーコードで検索・スキャン" data-autofocus></div>
+  <div class="col-md-2">
+    <select class="form-select form-select-lg h-100" name="status">
+      <option value="">すべてのステータス</option>
+      <option value="healthy" {% if status == 'healthy' %}selected{% endif %}>適正</option>
+      <option value="low" {% if status == 'low' %}selected{% endif %}>低在庫</option>
+      <option value="out" {% if status == 'out' %}selected{% endif %}>在庫切れ</option>
+    </select>
+  </div>
+  <div class="col-md-2"><button class="btn btn-primary btn-lg w-100 h-100">検索</button></div>
+</form>
+<div id="results-card" class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover mb-0">
+      <thead><tr><th>医薬品名</th><th>バーコード</th><th>最低在庫</th><th class="text-end">現在庫</th><th>状態</th></tr></thead>
+      <tbody>
+      {% for medicine in medicines %}
+      <tr onclick="window.location='{% url 'medicine_detail' medicine.pk %}'" style="cursor:pointer">
+        <td><strong>{{ medicine }}</strong><div class="small text-muted">{{ medicine.generic_name }}</div></td>
+        <td>{{ medicine.barcode|default:"-" }}</td>
+        <td>{{ medicine.minimum_stock }} {{ medicine.get_unit_display }}</td>
+        <td class="text-end fs-4 fw-bold">{{ medicine.current_stock }}</td>
+        <td>{% include "inventory/_stock_badge.html" %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="text-center py-5 text-muted">該当する医薬品は見つかりませんでした。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const searchField = document.querySelector('.search-field');
+    const statusSelect = document.querySelector('select[name="status"]');
+    let debounceTimeout = null;
+
+    function triggerSearch() {
+      const url = new URL(window.location.href);
+      if (searchField && searchField.value.trim()) {
+        url.searchParams.set('q', searchField.value);
+      } else {
+        url.searchParams.delete('q');
+      }
+      if (statusSelect && statusSelect.value) {
+        url.searchParams.set('status', statusSelect.value);
+      } else {
+        url.searchParams.delete('status');
+      }
+
+      fetch(url.toString())
+        .then(res => res.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(html, 'text/html');
+          
+          const newResults = doc.querySelector('#results-card');
+          const currentResults = document.querySelector('#results-card');
+          if (newResults && currentResults) {
+            currentResults.innerHTML = newResults.innerHTML;
+          }
+          
+          window.history.replaceState(null, '', url.toString());
+        })
+        .catch(err => console.error('Error in live search:', err));
+    }
+
+    if (searchField) {
+      // Ensure cursor is placed at the end of input value when autofocused
+      const val = searchField.value;
+      searchField.value = '';
+      searchField.value = val;
+
+      searchField.addEventListener('input', function () {
+        clearTimeout(debounceTimeout);
+        debounceTimeout = setTimeout(triggerSearch, 150);
+      });
+    }
+
+    if (statusSelect) {
+      statusSelect.addEventListener('change', triggerSearch);
+    }
+  });
+</script>
+{% endblock %}

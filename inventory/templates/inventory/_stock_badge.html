@@ -1,0 +1,7 @@
+{% if medicine.stock_status == 'healthy' %}
+  <span class="badge stock-healthy px-3 py-2">適正</span>
+{% elif medicine.stock_status == 'low' %}
+  <span class="badge stock-low px-3 py-2">低在庫</span>
+{% else %}
+  <span class="badge stock-out px-3 py-2">在庫切れ</span>
+{% endif %}

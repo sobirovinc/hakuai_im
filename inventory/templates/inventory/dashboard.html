@@ -1,0 +1,347 @@
+{% extends "inventory/base.html" %}
+{% block title %}ダッシュボード | クリニック在庫管理{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h2 mb-1">在庫ダッシュボード</h1>
+    <div class="text-muted">バーコードのスキャン、または漢字、かな、ローマ字、エイリアス、医薬品名で検索してください。</div>
+  </div>
+  {% if can_admin %}
+  <a class="btn btn-success btn-lg" href="{% url 'medicine_create' %}">新規医薬品登録</a>
+  {% endif %}
+</div>
+
+<div class="card mb-4 {% if workflow_mode == 'receive' %}mode-border-receive{% else %}mode-border-sell{% endif %}">
+  <div class="card-body">
+    {% if workflow_mode == 'sell' %}
+    <form id="patient-form" class="mb-0" method="post" action="{% url 'cart_start' %}">
+      {% csrf_token %}
+      <div class="row g-3">
+        <div class="col-md-5 position-relative">
+          <label class="form-label fw-bold text-muted small">患者ID</label>
+          <input class="form-control form-control-lg mode-focus-sell" name="patient_id" id="patient-id-input" placeholder="例: P-123456" autocomplete="off" required data-autofocus>
+          <div id="patient-suggestions" class="list-group position-absolute w-100 shadow-lg d-none mt-1" style="z-index: 1050; max-height: 200px; overflow-y: auto;"></div>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label fw-bold text-muted small">患者氏名</label>
+          <input class="form-control form-control-lg mode-focus-sell" name="patient_name" id="patient-name-input" placeholder="例: 山田 太郎" required>
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+          <button class="btn btn-sell btn-xl fw-bold w-100" type="submit">処方開始</button>
+        </div>
+      </div>
+    </form>
+    {% else %}
+    <form id="scan-form" class="mb-0" method="get" action="{% url 'dashboard' %}">
+      <input type="hidden" name="exact" value="1">
+      <div class="input-group input-group-lg">
+        <input class="form-control search-field {% if workflow_mode == 'receive' %}mode-focus-receive{% else %}mode-focus-sell{% endif %}" 
+               name="q" value="{{ query }}" placeholder="受領（在庫追加）する医薬品をスキャンまたは検索" 
+               autocomplete="off" data-autofocus>
+        <button class="btn {% if workflow_mode == 'receive' %}btn-receive{% else %}btn-sell{% endif %} btn-xl fw-bold" type="submit">検索</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div id="metrics-row" class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <a href="?status={% if query %}&q={{ query }}{% endif %}" class="card metric text-decoration-none text-dark h-100 {% if not status %}shadow-sm{% endif %}" style="border-left-color: #0f766e; {% if not status %}border: 2px solid #0f766e !important;{% endif %}">
+      <div class="card-body">
+        <div class="text-muted fw-bold">登録医薬品数</div>
+        <div class="h2 mb-0">{{ stats.total_medicines }}</div>
+      </div>
+    </a>
+  </div>
+  <div class="col-6 col-lg-3">
+    <a href="?status=healthy{% if query %}&q={{ query }}{% endif %}" class="card metric text-decoration-none text-dark h-100 {% if status == 'healthy' %}shadow-sm{% endif %}" style="border-left-color: #137333; {% if status == 'healthy' %}border: 2px solid #137333 !important;{% endif %}">
+      <div class="card-body">
+        <div class="text-muted fw-bold">適正</div>
+        <div class="h2 text-success mb-0">{{ stats.healthy_count }}</div>
+      </div>
+    </a>
+  </div>
+  <div class="col-6 col-lg-3">
+    <a href="?status=low{% if query %}&q={{ query }}{% endif %}" class="card metric text-decoration-none text-dark h-100 {% if status == 'low' %}shadow-sm{% endif %}" style="border-left-color: #946200; {% if status == 'low' %}border: 2px solid #946200 !important;{% endif %}">
+      <div class="card-body">
+        <div class="text-muted fw-bold">低在庫</div>
+        <div class="h2 text-warning mb-0">{{ stats.low_count }}</div>
+      </div>
+    </a>
+  </div>
+  <div class="col-6 col-lg-3">
+    <a href="?status=out{% if query %}&q={{ query }}{% endif %}" class="card metric text-decoration-none text-dark h-100 {% if status == 'out' %}shadow-sm{% endif %}" style="border-left-color: #b3261e; {% if status == 'out' %}border: 2px solid #b3261e !important;{% endif %}">
+      <div class="card-body">
+        <div class="text-muted fw-bold">在庫切れ</div>
+        <div class="h2 text-danger mb-0">{{ stats.out_count }}</div>
+      </div>
+    </a>
+  </div>
+</div>
+
+<div id="results-card" class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover mb-0">
+      <thead><tr><th>医薬品名</th><th>バーコード</th><th class="text-end">在庫数</th><th>状態</th></tr></thead>
+      <tbody>
+      {% for medicine in medicines %}
+        <tr data-id="{{ medicine.pk }}" data-name="{{ medicine }}" class="medicine-row" style="cursor:pointer">
+          <td><strong>{{ medicine }}</strong><div class="text-muted small">{{ medicine.generic_name }} {{ medicine.location }}</div></td>
+          <td>{{ medicine.barcode|default:"-" }}</td>
+          <td class="text-end fs-4 fw-bold">{{ medicine.current_stock }} {{ medicine.get_unit_display }}</td>
+          <td>{% include "inventory/_stock_badge.html" %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-center py-5 text-muted">該当する医薬品は見つかりませんでした。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Receive Stock Modal -->
+<div class="modal fade" id="receiveModal" tabindex="-1" aria-labelledby="receiveModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form id="receive-form" method="post" action="">
+        {% csrf_token %}
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold" id="receiveModalLabel">医薬品の受領 (入庫)</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="fs-5 text-dark fw-bold" id="receive-med-name"></p>
+          <div class="mb-3">
+            <label class="form-label fw-bold">受領数量</label>
+            <input type="number" class="form-control form-control-lg mode-focus-receive" name="quantity" min="1" value="1" required id="receive-qty-input">
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-bold">備考</label>
+            <textarea class="form-control" name="note" rows="2" placeholder="受領に関するメモ..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-lg" data-bs-dismiss="modal">キャンセル</button>
+          <button type="submit" class="btn btn-receive btn-lg fw-bold">受領を確定する</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const searchField = document.querySelector('.search-field');
+    let debounceTimeout = null;
+
+    function applyUpdate(url, isPush = false) {
+      fetch(url.toString())
+        .then(res => res.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(html, 'text/html');
+          
+          const newResults = doc.querySelector('#results-card');
+          const currentResults = document.querySelector('#results-card');
+          if (newResults && currentResults) {
+            currentResults.innerHTML = newResults.innerHTML;
+          }
+          
+          const newMetrics = doc.querySelector('#metrics-row');
+          const currentMetrics = document.querySelector('#metrics-row');
+          if (newMetrics && currentMetrics) {
+            currentMetrics.innerHTML = newMetrics.innerHTML;
+          }
+          
+          if (isPush) {
+            window.history.pushState(null, '', url.toString());
+          } else {
+            window.history.replaceState(null, '', url.toString());
+          }
+        })
+        .catch(err => console.error('Error fetching data:', err));
+    }
+
+    // Live search as you type
+    if (searchField) {
+      const val = searchField.value;
+      searchField.value = '';
+      searchField.value = val;
+
+      searchField.addEventListener('input', function (e) {
+        clearTimeout(debounceTimeout);
+        const query = e.target.value;
+
+        debounceTimeout = setTimeout(() => {
+          const url = new URL(window.location.href);
+          if (query.trim()) {
+            url.searchParams.set('q', query);
+          } else {
+            url.searchParams.delete('q');
+          }
+          url.searchParams.delete('exact');
+          applyUpdate(url, false);
+        }, 150);
+      });
+    }
+
+    // Intercept medicine row clicks
+    document.addEventListener('click', function (e) {
+      const row = e.target.closest('.medicine-row');
+      if (row) {
+        e.preventDefault();
+        const medId = row.getAttribute('data-id');
+        const medName = row.getAttribute('data-name');
+        
+        if ('{{ workflow_mode }}' === 'receive') {
+          const modalEl = document.getElementById('receiveModal');
+          const form = modalEl.querySelector('#receive-form');
+          form.action = `/medicines/${medId}/receive/`;
+          modalEl.querySelector('#receive-med-name').textContent = medName;
+          modalEl.querySelector('#receive-qty-input').value = 1;
+          
+          const modal = new bootstrap.Modal(modalEl);
+          modal.show();
+        } else {
+          window.location.href = `/medicines/${medId}/`;
+        }
+      }
+    });
+
+    // Patient ID Autocomplete & Name Autofill
+    const patientIdInput = document.getElementById('patient-id-input');
+    const patientNameInput = document.getElementById('patient-name-input');
+    const patientSuggestions = document.getElementById('patient-suggestions');
+    let patientDebounce = null;
+    let patientActiveIndex = -1;
+
+    if (patientIdInput && patientSuggestions) {
+      function selectPatient(item) {
+        const patientId = item.getAttribute('data-id');
+        const name = item.getAttribute('data-name');
+        patientIdInput.value = patientId;
+        patientNameInput.value = name;
+        patientSuggestions.classList.add('d-none');
+        patientSuggestions.innerHTML = '';
+        patientActiveIndex = -1;
+      }
+
+      function highlightPatientItem(items) {
+        items.forEach((item, index) => {
+          if (index === patientActiveIndex) {
+            item.classList.add('active');
+            item.scrollIntoView({ block: 'nearest' });
+          } else {
+            item.classList.remove('active');
+          }
+        });
+      }
+
+      patientIdInput.addEventListener('input', function (e) {
+        clearTimeout(patientDebounce);
+        const query = e.target.value.trim();
+        patientActiveIndex = -1;
+
+        if (!query) {
+          patientSuggestions.classList.add('d-none');
+          patientSuggestions.innerHTML = '';
+          return;
+        }
+
+        patientDebounce = setTimeout(() => {
+          fetch(`/patients/autocomplete/?q=${encodeURIComponent(query)}`)
+            .then(res => res.json())
+            .then(data => {
+              if (data.results && data.results.length > 0) {
+                patientSuggestions.innerHTML = data.results.map(pat => `
+                  <button type="button" class="list-group-item list-group-item-action py-2 pat-suggestion-item" data-id="${pat.patient_id}" data-name="${pat.name}">
+                    <strong>${pat.patient_id}</strong> <span class="text-muted ms-2">${pat.name}</span>
+                  </button>
+                `).join('');
+                patientSuggestions.classList.remove('d-none');
+              } else {
+                patientSuggestions.classList.add('d-none');
+                patientSuggestions.innerHTML = '';
+              }
+            })
+            .catch(err => console.error('Error fetching patient suggestions:', err));
+        }, 150);
+      });
+
+      // Handle keyboard navigation on input field
+      patientIdInput.addEventListener('keydown', function (e) {
+        const items = patientSuggestions.querySelectorAll('.pat-suggestion-item');
+        if (patientSuggestions.classList.contains('d-none') || items.length === 0) {
+          return;
+        }
+
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          patientActiveIndex = (patientActiveIndex + 1) % items.length;
+          highlightPatientItem(items);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          patientActiveIndex = (patientActiveIndex - 1 + items.length) % items.length;
+          highlightPatientItem(items);
+        } else if (e.key === 'Enter') {
+          if (patientActiveIndex >= 0 && patientActiveIndex < items.length) {
+            e.preventDefault();
+            selectPatient(items[patientActiveIndex]);
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          patientSuggestions.classList.add('d-none');
+          patientSuggestions.innerHTML = '';
+          patientActiveIndex = -1;
+        }
+      });
+
+      // Handle item click
+      patientSuggestions.addEventListener('click', function (e) {
+        const item = e.target.closest('.pat-suggestion-item');
+        if (item) {
+          e.preventDefault();
+          selectPatient(item);
+        }
+      });
+
+      // Close suggestions when clicking outside
+      document.addEventListener('click', function (e) {
+        if (!patientIdInput.contains(e.target) && !patientSuggestions.contains(e.target)) {
+          patientSuggestions.classList.add('d-none');
+        }
+      });
+    }
+
+    // Intercept metric card clicks for AJAX transitions
+    document.addEventListener('click', function (e) {
+      const cardLink = e.target.closest('#metrics-row a');
+      if (cardLink) {
+        e.preventDefault();
+        const url = new URL(cardLink.href, window.location.origin);
+        
+        // Include search query if input is not empty
+        if (searchField && searchField.value.trim()) {
+          url.searchParams.set('q', searchField.value);
+        } else {
+          url.searchParams.delete('q');
+        }
+        applyUpdate(url, true);
+      }
+    });
+
+    // Handle back/forward history buttons properly
+    window.addEventListener('popstate', function () {
+      const url = new URL(window.location.href);
+      const query = url.searchParams.get('q') || '';
+      if (searchField) {
+        searchField.value = query;
+      }
+      applyUpdate(url, false);
+    });
+  });
+</script>
+{% endblock %}

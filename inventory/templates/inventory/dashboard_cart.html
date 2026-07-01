@@ -1,0 +1,432 @@
+{% extends "inventory/base.html" %}
+{% block title %}処方カート | クリニック在庫管理{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h2 mb-1">処方オーダー作成</h1>
+    <div class="text-muted">患者への処方（出庫）手続きを行います。</div>
+  </div>
+  <a href="{% url 'cart_cancel' %}" class="btn btn-outline-danger btn-lg">処方をキャンセル</a>
+</div>
+
+<!-- Patient Banner Card -->
+<div class="card mb-4 border-2 mode-border-sell bg-white shadow-sm">
+  <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <span class="badge mode-banner-sell fs-6 py-2 px-3">🛒 処方モード</span>
+      <span class="fs-5 ms-3 text-muted">患者氏名:</span> <strong class="fs-4 text-dark ms-1">{{ patient_name }}</strong>
+      <span class="fs-5 ms-4 text-muted">患者ID:</span> <strong class="fs-4 text-dark ms-1">{{ patient_id }}</strong>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- Left Side: Prescription Cart -->
+  <div class="col-lg-7">
+    <div class="card shadow-sm h-100 d-flex flex-column" style="min-height: 500px;">
+      <div class="card-header bg-light py-3">
+        <h2 class="h5 mb-0 fw-bold">選択された医薬品 (処方リスト)</h2>
+      </div>
+      <div class="card-body flex-grow-1 p-0 overflow-y-auto" style="max-height: 450px;" id="cart-items-container">
+        <!-- Rendered dynamically by JavaScript -->
+        <div class="text-center py-5 text-muted" id="cart-empty-message">
+          <div class="fs-1 mb-2">📥</div>
+          医薬品が選択されていません。<br>右側のリストから追加してください。
+        </div>
+      </div>
+      <div class="card-footer bg-white border-top p-3 mt-auto">
+        <form method="post" action="{% url 'cart_checkout' %}" id="checkout-form">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sell btn-xl w-100 fw-bold fs-4 py-3" id="btn-checkout" disabled>
+            処方を確定して出庫
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: Search & Add Medicines -->
+  <div class="col-lg-5">
+    <div class="card shadow-sm h-100 d-flex flex-column" style="min-height: 500px;">
+      <div class="card-header bg-light py-3 d-flex justify-content-between align-items-center">
+        <h2 class="h5 mb-0 fw-bold">追加する医薬品を検索</h2>
+      </div>
+      <div class="card-body p-3 d-flex flex-column">
+        <!-- Tab Switches -->
+        <div class="btn-group mb-3 w-100" role="group">
+          <button type="button" class="btn btn-outline-primary active fw-bold" id="btn-tab-search">🔍 検索・追加</button>
+          <button type="button" class="btn btn-outline-primary fw-bold" id="btn-tab-history">📋 処方履歴</button>
+        </div>
+
+        <!-- Search Area -->
+        <div id="search-area" class="d-flex flex-column flex-grow-1">
+          <div class="input-group mb-3">
+            <input type="text" class="form-control search-field mode-focus-sell" id="catalog-search" placeholder="医薬品名・かな・バーコードで検索..." autocomplete="off" data-autofocus>
+          </div>
+          <div class="list-group overflow-y-auto flex-grow-1" style="max-height: 350px;" id="catalog-list">
+            {% for med in medicines %}
+            <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center btn-add-med" data-id="{{ med.pk }}">
+              <div>
+                <strong class="text-dark">{{ med.name }}</strong>
+                <div class="text-muted small">{{ med.generic_name|default:"" }} {% if med.barcode %}({{ med.barcode }}){% endif %}</div>
+              </div>
+              <div class="text-end">
+                <span class="badge bg-secondary rounded-pill">{{ med.current_stock }} {{ med.get_unit_display }}</span>
+                <div class="text-primary font-weight-bold mt-1 small">＋ 追加</div>
+              </div>
+            </button>
+            {% empty %}
+            <div class="list-group-item text-center py-4 text-muted">該当する医薬品は見つかりませんでした。</div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <!-- History Area -->
+        <div id="history-area" class="d-none overflow-y-auto flex-grow-1" style="max-height: 400px;">
+          <div id="history-list-container">
+            <!-- Rendered dynamically by JavaScript -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const cartContainer = document.getElementById('cart-items-container');
+    const catalogList = document.getElementById('catalog-list');
+    const catalogSearch = document.getElementById('catalog-search');
+    const checkoutBtn = document.getElementById('btn-checkout');
+    let searchDebounce = null;
+
+    // Helper to get CSRF token
+    function getCsrfToken() {
+      const input = document.querySelector('[name=csrfmiddlewaretoken]');
+      return input ? input.value : '';
+    }
+
+    // Refresh cart listing dynamically
+    function loadCart() {
+      fetch('{% url "cart_details" %}')
+        .then(res => res.json())
+        .then(data => {
+          if (data.items && data.items.length > 0) {
+            checkoutBtn.disabled = false;
+            cartContainer.innerHTML = data.items.map(item => `
+              <div class="d-flex justify-content-between align-items-center p-3 border-bottom cart-item-row" data-id="${item.id}">
+                <div class="flex-grow-1 me-3">
+                  <h3 class="h6 mb-1 fw-bold text-dark">${item.name}</h3>
+                  <div class="text-muted small">${item.generic_name || ''}</div>
+                  <div class="text-muted small">在庫: <span class="fw-bold">${item.current_stock}</span> ${item.unit}</div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                  <div class="input-group input-group-sm" style="width: 140px;">
+                    <button class="btn btn-outline-secondary btn-qty-minus" type="button" data-id="${item.id}">-</button>
+                    <input type="number" class="form-control text-center input-qty" value="${item.quantity}" min="1" max="${item.current_stock}" data-prev="${item.quantity}" data-id="${item.id}" style="width: 60px;">
+                    <button class="btn btn-outline-secondary btn-qty-plus" type="button" data-id="${item.id}">+</button>
+                  </div>
+                  <span class="text-muted small w-20">${item.unit}</span>
+                  <button type="button" class="btn btn-sm btn-outline-danger btn-remove-item ms-2" data-id="${item.id}">
+                    × 削除
+                  </button>
+                </div>
+              </div>
+            `).join('');
+          } else {
+            checkoutBtn.disabled = true;
+            cartContainer.innerHTML = `
+              <div class="text-center py-5 text-muted" id="cart-empty-message">
+                <div class="fs-1 mb-2">📥</div>
+                医薬品が選択されていません。<br>右側のリストから追加してください。
+              </div>
+            `;
+          }
+        })
+        .catch(err => console.error('Error fetching cart details:', err));
+    }
+
+    // Initialize cart on page load
+    loadCart();
+
+    // Trigger searches against autocomplete endpoint
+    if (catalogSearch) {
+      // Re-focus search on load
+      catalogSearch.focus();
+      
+      catalogSearch.addEventListener('input', function (e) {
+        clearTimeout(searchDebounce);
+        const query = e.target.value.trim();
+
+        searchDebounce = setTimeout(() => {
+          fetch(`/medicines/autocomplete/?q=${encodeURIComponent(query)}`)
+            .then(res => res.json())
+            .then(data => {
+              if (data.results && data.results.length > 0) {
+                // If it is an exact barcode scan and there is exactly 1 match, let's auto-add it!
+                if (data.results.length === 1 && data.results[0].barcode === query) {
+                  addToCart(data.results[0].id);
+                  catalogSearch.value = '';
+                  triggerSearch('');
+                  return;
+                }
+
+                catalogList.innerHTML = data.results.map(med => `
+                  <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center btn-add-med" data-id="${med.id}">
+                    <div>
+                      <strong class="text-dark">${med.name}</strong>
+                      <div class="text-muted small">${med.generic_name || ''} ${med.barcode ? `(${med.barcode})` : ''}</div>
+                    </div>
+                    <div class="text-end">
+                      <span class="badge bg-secondary rounded-pill">${med.current_stock} ${med.unit}</span>
+                      <div class="text-primary font-weight-bold mt-1 small">＋ 追加</div>
+                    </div>
+                  </button>
+                `).join('');
+              } else {
+                catalogList.innerHTML = '<div class="list-group-item text-center py-4 text-muted">該当する医薬品は見つかりませんでした。</div>';
+              }
+            })
+            .catch(err => console.error('Error searching catalog:', err));
+        }, 150);
+      });
+
+      // Handle barcode scanner enter submit event
+      catalogSearch.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const query = e.target.value.trim();
+          if (query) {
+            // Find if there is an item in the search list, if so add it
+            const firstButton = catalogList.querySelector('.btn-add-med');
+            if (firstButton) {
+              const medId = firstButton.getAttribute('data-id');
+              addToCart(medId);
+              catalogSearch.value = '';
+              triggerSearch('');
+            }
+          }
+        }
+      });
+    }
+
+    function triggerSearch(query) {
+      if (catalogSearch) {
+        catalogSearch.value = query;
+        catalogSearch.dispatchEvent(new Event('input'));
+      }
+    }
+
+    // Add item to cart
+    function addToCart(medicineId) {
+      const fd = new FormData();
+      fd.append('medicine_id', medicineId);
+      fetch('{% url "cart_add" %}', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': getCsrfToken() },
+        body: fd
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === 'ok') {
+          loadCart();
+        }
+      })
+      .catch(err => console.error('Error adding to cart:', err));
+    }
+
+    // Handle button clicks in catalog list (delegated event)
+    catalogList.addEventListener('click', function (e) {
+      const btn = e.target.closest('.btn-add-med');
+      if (btn) {
+        e.preventDefault();
+        const medId = btn.getAttribute('data-id');
+        addToCart(medId);
+      }
+    });
+
+    // Update cart quantity
+    function updateCartQty(medicineId, newQty) {
+      const fd = new FormData();
+      fd.append('medicine_id', medicineId);
+      fd.append('quantity', newQty);
+      fetch('{% url "cart_update" %}', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': getCsrfToken() },
+        body: fd
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === 'ok') {
+          loadCart();
+        }
+      })
+      .catch(err => console.error('Error updating quantity:', err));
+    }
+
+    // Remove item from cart
+    function removeCartItem(medicineId) {
+      const fd = new FormData();
+      fd.append('medicine_id', medicineId);
+      fetch('{% url "cart_remove" %}', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': getCsrfToken() },
+        body: fd
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === 'ok') {
+          loadCart();
+        }
+      })
+      .catch(err => console.error('Error removing item:', err));
+    }
+
+    // Handle cart button interactions (Quantity adjustment and deletion)
+    cartContainer.addEventListener('click', function (e) {
+      const plusBtn = e.target.closest('.btn-qty-plus');
+      const minusBtn = e.target.closest('.btn-qty-minus');
+      const removeBtn = e.target.closest('.btn-remove-item');
+
+      if (plusBtn) {
+        const medId = plusBtn.getAttribute('data-id');
+        const input = cartContainer.querySelector(`input.input-qty[data-id="${medId}"]`);
+        const maxVal = parseInt(input.getAttribute('max')) || 999999;
+        let val = parseInt(input.value) || 0;
+        if (val < maxVal) {
+          updateCartQty(medId, val + 1);
+        } else {
+          alert("入力された数量が現在庫数を超えています。現在庫は " + maxVal + " です。");
+        }
+      } else if (minusBtn) {
+        const medId = minusBtn.getAttribute('data-id');
+        const input = cartContainer.querySelector(`input.input-qty[data-id="${medId}"]`);
+        let val = parseInt(input.value) || 1;
+        if (val > 1) {
+          updateCartQty(medId, val - 1);
+        }
+      } else if (removeBtn) {
+        const medId = removeBtn.getAttribute('data-id');
+        removeCartItem(medId);
+      }
+    });
+
+    // Handle manual input quantity change
+    cartContainer.addEventListener('change', function (e) {
+      const input = e.target.closest('input.input-qty');
+      if (input) {
+        const medId = input.getAttribute('data-id');
+        const maxVal = parseInt(input.getAttribute('max')) || 999999;
+        let val = parseInt(input.value) || 1;
+        if (val < 1) {
+          alert("1以上の数値を入力してください。");
+          input.value = input.getAttribute('data-prev') || 1;
+          return;
+        }
+        if (val > maxVal) {
+          alert("入力された数量が現在庫数を超えています。現在庫は " + maxVal + " です。");
+          input.value = input.getAttribute('data-prev') || maxVal;
+          return;
+        }
+        updateCartQty(medId, val);
+      }
+    });
+
+    // Patient History Tab & Collapsible Listing logic
+    const btnTabSearch = document.getElementById('btn-tab-search');
+    const btnTabHistory = document.getElementById('btn-tab-history');
+    const searchArea = document.getElementById('search-area');
+    const historyArea = document.getElementById('history-area');
+    const historyListContainer = document.getElementById('history-list-container');
+
+    if (btnTabSearch && btnTabHistory) {
+      btnTabSearch.addEventListener('click', function () {
+        btnTabSearch.classList.add('active');
+        btnTabHistory.classList.remove('active');
+        searchArea.classList.remove('d-none');
+        historyArea.classList.add('d-none');
+      });
+
+      btnTabHistory.addEventListener('click', function () {
+        btnTabHistory.classList.add('active');
+        btnTabSearch.classList.remove('active');
+        searchArea.classList.add('d-none');
+        historyArea.classList.remove('d-none');
+        loadPatientHistory();
+      });
+    }
+
+    function loadPatientHistory() {
+      historyListContainer.innerHTML = '<div class="text-center py-4 text-muted">読み込み中...</div>';
+      fetch('/patients/{{ patient_id }}/history/')
+        .then(res => res.json())
+        .then(data => {
+          if (data.results && data.results.length > 0) {
+            historyListContainer.innerHTML = data.results.map(hist => `
+              <div class="card mb-2 border shadow-none">
+                <div class="card-header bg-light py-2 px-3 d-flex justify-content-between align-items-center history-header" data-target="#hist-collapse-${hist.id}" style="cursor: pointer; user-select: none;">
+                  <div class="fw-bold text-dark"><span class="collapse-icon me-1 text-muted">▶</span> ${hist.created_at}</div>
+                  <div class="text-secondary small">院内処方</div>
+                </div>
+                <div id="hist-collapse-${hist.id}" class="collapse-content d-none p-2 bg-white border-top">
+                  <ul class="list-group list-group-flush mb-0">
+                    ${hist.items.map(item => `
+                      <li class="list-group-item d-flex justify-content-between align-items-center py-2 px-1 border-0 border-bottom">
+                        <div class="flex-grow-1 me-2">
+                          <strong class="text-dark small">${item.medicine_name}</strong>
+                          <span class="text-muted ms-2 small">${item.quantity} ${item.unit}</span>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-add-from-hist py-0 px-2 fw-bold" data-med-id="${item.medicine_id}">
+                          ➔ 追加
+                        </button>
+                      </li>
+                    `).join('')}
+                  </ul>
+                </div>
+              </div>
+            `).join('');
+          } else {
+            historyListContainer.innerHTML = '<div class="text-center py-4 text-muted">処方履歴はありません。</div>';
+          }
+        })
+        .catch(err => {
+          console.error('Error fetching patient history:', err);
+          historyListContainer.innerHTML = '<div class="text-center py-4 text-danger">エラーが発生しました。</div>';
+        });
+    }
+
+    if (historyListContainer) {
+      historyListContainer.addEventListener('click', function (e) {
+        // Toggle Accordion Collapse
+        const header = e.target.closest('.history-header');
+        if (header) {
+          e.preventDefault();
+          const targetSelector = header.getAttribute('data-target');
+          const content = historyListContainer.querySelector(targetSelector);
+          const icon = header.querySelector('.collapse-icon');
+          if (content) {
+            if (content.classList.contains('d-none')) {
+              content.classList.remove('d-none');
+              icon.textContent = '▼';
+            } else {
+              content.classList.add('d-none');
+              icon.textContent = '▶';
+            }
+          }
+          return;
+        }
+
+        // Add from History
+        const addBtn = e.target.closest('.btn-add-from-hist');
+        if (addBtn) {
+          e.preventDefault();
+          const medId = addBtn.getAttribute('data-med-id');
+          addToCart(medId);
+        }
+      });
+    }
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,184 @@
+{% extends "inventory/base.html" %}
+{% block title %}{{ medicine }} | クリニック在庫管理{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between gap-3 align-items-start mb-4">
+  <div>
+    <h1 class="h2 mb-1">{{ medicine }}</h1>
+    <div class="text-muted">{{ medicine.generic_name }} {% if medicine.barcode %}バーコード: {{ medicine.barcode }}{% endif %}</div>
+  </div>
+  {% if can_admin %}<a class="btn btn-outline-primary btn-lg" href="{% url 'medicine_update' medicine.pk %}">編集</a>{% endif %}
+</div>
+
+<div class="card mb-4 {% if workflow_mode == 'receive' %}mode-border-receive{% else %}mode-border-sell{% endif %}">
+  <div class="card-body">
+    <form id="scan-form" class="mb-0 position-relative" method="get" action="{% url 'dashboard' %}">
+      <input type="hidden" name="exact" value="1">
+      <div class="input-group input-group-lg">
+        <input class="form-control search-field {% if workflow_mode == 'receive' %}mode-focus-receive{% else %}mode-focus-sell{% endif %}" 
+               name="q" placeholder="医薬品をスキャンまたは検索して移動..." 
+               autocomplete="off">
+        <button class="btn {% if workflow_mode == 'receive' %}btn-receive{% else %}btn-sell{% endif %} btn-xl fw-bold" type="submit">検索</button>
+      </div>
+      <div id="autocomplete-results" class="list-group position-absolute w-100 shadow-lg d-none mt-1" style="z-index: 1050; max-height: 250px; overflow-y: auto;"></div>
+    </form>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- Left Column: Medicine Info -->
+  <div class="col-lg-5">
+    <div class="card shadow-sm mb-4">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <div class="text-muted">現在庫数</div>
+            <div class="stock-number">{{ medicine.current_stock }}</div>
+            <div class="fs-4">{{ medicine.get_unit_display }}</div>
+          </div>
+          <div>{% include "inventory/_stock_badge.html" %}</div>
+        </div>
+        <hr>
+        <div class="row">
+          <div class="col"><div class="text-muted">最低在庫</div><div class="fs-4 fw-bold">{{ medicine.minimum_stock }}</div></div>
+          <div class="col"><div class="text-muted">保管場所</div><div class="fs-4 fw-bold">{{ medicine.location|default:"-" }}</div></div>
+        </div>
+        {% if medicine.description %}
+        <hr>
+        <div>
+          <div class="text-muted small">医薬品説明</div>
+          <p class="mb-0 mt-1 text-secondary">{{ medicine.description|linebreaksbr }}</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column: Recent History -->
+  <div class="col-lg-7">
+    <div class="card shadow-sm">
+      <div class="card-header bg-light py-3">
+        <h2 class="h5 mb-0 fw-bold">最近の取引履歴</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover mb-0">
+          <thead><tr><th>時間</th><th>取引内容</th><th class="text-end">数量</th><th>担当者</th><th>取引後</th></tr></thead>
+          <tbody>
+          {% for tx in transactions %}
+          <tr><td>{{ tx.created_at|date:"Y-m-d H:i" }}</td><td>{{ tx.get_transaction_type_display }}</td><td class="text-end">{{ tx.quantity }}</td><td>{{ tx.user.username }}</td><td>{{ tx.stock_after }}</td></tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-center py-4 text-muted">取引履歴はまだありません。</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const searchField = document.querySelector('.search-field');
+    const resultsContainer = document.getElementById('autocomplete-results');
+    let debounceTimeout = null;
+    let selectedIndex = -1;
+
+    function escapeHtml(text) {
+      if (!text) return '';
+      return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function updateSelection() {
+      const items = resultsContainer.querySelectorAll('.list-group-item');
+      items.forEach((item, index) => {
+        if (index === selectedIndex) {
+          item.classList.add('active');
+          item.scrollIntoView({ block: 'nearest' });
+        } else {
+          item.classList.remove('active');
+        }
+      });
+    }
+
+    if (searchField && resultsContainer) {
+      searchField.addEventListener('input', function (e) {
+        clearTimeout(debounceTimeout);
+        const query = e.target.value.trim();
+
+        if (!query) {
+          resultsContainer.innerHTML = '';
+          resultsContainer.classList.add('d-none');
+          selectedIndex = -1;
+          return;
+        }
+
+        debounceTimeout = setTimeout(() => {
+          fetch(`/medicines/autocomplete/?q=${encodeURIComponent(query)}`)
+            .then(res => res.json())
+            .then(data => {
+              if (data.results && data.results.length > 0) {
+                resultsContainer.innerHTML = data.results.map(item => `
+                  <a href="${item.url}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3">
+                    <div>
+                      <strong>${escapeHtml(item.name)}</strong>
+                      <span class="text-muted small ms-2">${escapeHtml(item.generic_name)}</span>
+                      ${item.barcode ? `<div class="text-muted small">バーコード: ${escapeHtml(item.barcode)}</div>` : ''}
+                    </div>
+                    <span class="badge bg-secondary rounded-pill">${item.current_stock} ${escapeHtml(item.unit)}</span>
+                  </a>
+                `).join('');
+                resultsContainer.classList.remove('d-none');
+                selectedIndex = -1;
+              } else {
+                resultsContainer.innerHTML = '<div class="list-group-item text-muted">該当する医薬品は見つかりませんでした。</div>';
+                resultsContainer.classList.remove('d-none');
+                selectedIndex = -1;
+              }
+            })
+            .catch(err => console.error('Error fetching autocomplete:', err));
+        }, 150);
+      });
+
+      // Handle keyboard navigation (ArrowUp, ArrowDown, Enter, Escape)
+      searchField.addEventListener('keydown', function (e) {
+        const items = resultsContainer.querySelectorAll('a.list-group-item');
+        if (resultsContainer.classList.contains('d-none') || items.length === 0) {
+          return;
+        }
+
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          selectedIndex = (selectedIndex + 1) % items.length;
+          updateSelection();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          selectedIndex = (selectedIndex - 1 + items.length) % items.length;
+          updateSelection();
+        } else if (e.key === 'Enter') {
+          if (selectedIndex >= 0 && selectedIndex < items.length) {
+            e.preventDefault();
+            window.location.href = items[selectedIndex].href;
+          }
+        } else if (e.key === 'Escape') {
+          resultsContainer.classList.add('d-none');
+          selectedIndex = -1;
+        }
+      });
+
+      // Hide suggestions when clicking outside
+      document.addEventListener('click', function (e) {
+        if (!e.target.closest('#scan-form')) {
+          resultsContainer.classList.add('d-none');
+          selectedIndex = -1;
+        }
+      });
+    }
+  });
+</script>
+{% endblock %}

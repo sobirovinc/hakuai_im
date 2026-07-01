@@ -1,0 +1,25 @@
+{% extends "inventory/base.html" %}
+{% block title %}医薬品登録・編集 | クリニック在庫管理{% endblock %}
+{% block content %}
+<h1 class="h2 mb-4">{% if medicine %}医薬品情報の編集{% else %}新規医薬品の登録{% endif %}</h1>
+<form method="post" class="card shadow-sm">
+  <div class="card-body">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="row g-3">
+      {% for field in form %}
+      <div class="{% if field.name == 'description' or field.name == 'aliases' %}col-12{% else %}col-md-6{% endif %}">
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+        {{ field.errors }}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="card-footer bg-white d-flex gap-2">
+    <button class="btn btn-success btn-lg" type="submit">保存</button>
+    <a class="btn btn-outline-secondary btn-lg" href="{% url 'medicine_list' %}">キャンセル</a>
+  </div>
+</form>
+{% endblock %}
